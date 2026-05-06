@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Memory Management Simulator</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #080c14;
+    --surface: #0d1520;
+    --card: #111b2b;
+    --border: #1e2d42;
+    --accent: #00d4ff;
+    --accent2: #00ff9d;
+    --warn: #ffb800;
+    --danger: #ff4757;
+    --text: #c9daea;
+    --muted: #4a6580;
+    --hit-bg: #001a1f;
+    --fault-bg: #1a0007;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'JetBrains Mono', monospace; min-height: 100vh; }
+
+  /* scanline overlay */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+    pointer-events: none; z-index: 9999;
+  }
+
+  header {
+    padding: 2rem 2.5rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 1rem;
+  }
+  .logo {
+    font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.4rem;
+    color: var(--accent); letter-spacing: -0.02em;
+  }
+  .logo span { color: var(--accent2); }
+  .subtitle { font-size: 11px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; }
+
+  .tabs {
+    display: flex; gap: 0; border-bottom: 1px solid var(--border);
+    padding: 0 2.5rem;
+  }
+  .tab-btn {
+    padding: 0.85rem 1.5rem; font-family: 'JetBrains Mono', monospace;
+    font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+    background: none; border: none; color: var(--muted); cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+    transition: color 0.2s, border-color 0.2s;
+  }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  .tab-panel { display: none; padding: 2rem 2.5rem; }
+  .tab-panel.active { display: block; }
+
+  /* ── INPUT SECTION ── */
+  .input-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+  .field label { font-size: 11px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; display: block; margin-bottom: 6px; }
+  .field input, .field select {
+    width: 100%; background: var(--card); border: 1px solid var(--border);
+    color: var(--text); font-family: 'JetBrains Mono', monospace; font-size: 13px;
+    padding: 9px 12px; border-radius: 6px; outline: none; transition: border-color 0.2s;
+  }
+  .field input:focus, .field select:focus { border-color: var(--accent); }
+
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 1.5rem; }
+  .btn {
+    font-family: 'JetBrains Mono', monospace; font-size: 12px;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 9px 20px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 700; }
+  .btn.primary:hover { opacity: 0.85; }
+  .btn.danger { border-color: var(--danger); color: var(--danger); }
+  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  /* ── METRICS ── */
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 1.5rem; }
+  .metric { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .metric .mlabel { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; margin-bottom: 6px; }
+  .metric .mval { font-size: 26px; font-weight: 700; font-family: 'Syne', sans-serif; color: var(--text); }
+  .metric .mval.green { color: var(--accent2); }
+  .metric .mval.red { color: var(--danger); }
+  .metric .mval.blue { color: var(--accent); }
+  .metric .mval.amber { color: var(--warn); }
+
+  /* ── FRAME DISPLAY ── */
+  .frames-section { margin-bottom: 1.5rem; }
+  .frames-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 10px; }
+  .frames-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
+  .frame-slot {
+    width: 64px; min-height: 64px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--card);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 11px; gap: 4px; transition: all 0.25s;
+  }
+  .frame-slot .fnum { font-size: 10px; color: var(--muted); }
+  .frame-slot .fval { font-size: 20px; font-weight: 700; font-family: 'Syne', sans-serif; color: var(--text); }
+  .frame-slot.hit { border-color: var(--accent2); background: var(--hit-bg); }
+  .frame-slot.hit .fval { color: var(--accent2); }
+  .frame-slot.fault { border-color: var(--danger); background: var(--fault-bg); }
+  .frame-slot.fault .fval { color: var(--danger); }
+  .frame-slot.empty .fval { color: var(--muted); font-size: 14px; }
+
+  /* ── REFERENCE STRING TRACK ── */
+  .ref-track { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 1.5rem; padding: 12px; background: var(--surface); border-radius: 8px; border: 1px solid var(--border); }
+  .ref-cell {
+    width: 32px; height: 32px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--card); display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 500; color: var(--muted); transition: all 0.2s;
+  }
+  .ref-cell.current { border-color: var(--accent); color: var(--accent); background: rgba(0,212,255,0.08); transform: scale(1.15); }
+  .ref-cell.was-hit { border-color: var(--accent2); color: var(--accent2); background: rgba(0,255,157,0.06); }
+  .ref-cell.was-fault { border-color: var(--danger); color: var(--danger); background: rgba(255,71,87,0.06); }
+
+  /* ── LOG ── */
+  .log-section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; max-height: 220px; overflow-y: auto; }
+  .log-entry { font-size: 12px; padding: 3px 0; border-bottom: 1px solid var(--border); }
+  .log-entry:last-child { border-bottom: none; }
+  .log-entry .step { color: var(--muted); margin-right: 8px; }
+  .log-entry .page-ref { color: var(--accent); margin-right: 8px; }
+  .log-entry .status-hit { color: var(--accent2); font-weight: 700; }
+  .log-entry .status-fault { color: var(--danger); font-weight: 700; }
+  .log-entry .frames-state { color: var(--muted); margin-left: 8px; }
+
+  /* ── STEP CONTROLS ── */
+  .step-controls {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 14px; margin-bottom: 1.5rem;
+    flex-wrap: wrap;
+  }
+  .step-info { font-size: 12px; color: var(--muted); margin-left: auto; }
+  .speed-ctrl { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .speed-ctrl input[type=range] { width: 80px; accent-color: var(--accent); }
+
+  /* ── SEGMENTATION ── */
+  .seg-bar-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem; }
+  .seg-bar { height: 48px; background: var(--card); border-radius: 6px; border: 1px solid var(--border); overflow: hidden; position: relative; }
+  .seg-fill { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); width: 0; transition: width 0.5s ease; position: relative; }
+  .seg-pointer { position: absolute; top: 0; width: 2px; height: 100%; background: var(--warn); transition: left 0.5s ease; }
+  .seg-result { margin-top: 12px; font-size: 14px; }
+  .seg-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 1rem; }
+  .seg-table th { text-align: left; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--border); font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; font-size: 10px; }
+  .seg-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .seg-table tr:last-child td { border-bottom: none; }
+
+  /* ── COMPARE ── */
+  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 1.5rem; }
+  .compare-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; }
+  .compare-card h3 { font-family: 'Syne', sans-serif; font-size: 14px; color: var(--accent); margin-bottom: 1rem; letter-spacing: 0.05em; }
+  .bar-chart { display: flex; flex-direction: column; gap: 8px; }
+  .bar-row { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+  .bar-label { width: 60px; color: var(--muted); text-align: right; }
+  .bar-track { flex: 1; height: 20px; background: var(--surface); border-radius: 4px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 4px; display: flex; align-items: center; padding-left: 8px; font-size: 10px; font-weight: 700; transition: width 0.6s ease; }
+  .bar-fill.fifo { background: rgba(0,212,255,0.25); color: var(--accent); border: 1px solid var(--accent); }
+  .bar-fill.lru { background: rgba(0,255,157,0.25); color: var(--accent2); border: 1px solid var(--accent2); }
+
+  /* ── VIRTUAL MEMORY DIAGRAM ── */
+  .vm-diagram { display: grid; grid-template-columns: 1fr auto 1fr; gap: 1rem; align-items: start; margin-bottom: 1.5rem; }
+  .vm-box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+  .vm-box h4 { font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); margin-bottom: 10px; }
+  .vm-arrow { display: flex; align-items: center; justify-content: center; padding-top: 2.5rem; font-size: 20px; color: var(--accent); }
+  .vm-page { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; margin-bottom: 4px; font-size: 12px; background: var(--surface); border: 1px solid var(--border); }
+  .vm-page.in-ram { border-color: var(--accent2); background: var(--hit-bg); color: var(--accent2); }
+  .vm-page.swapped { border-color: var(--warn); background: rgba(255,184,0,0.06); color: var(--warn); }
+  .vm-page .pg-num { font-weight: 700; width: 20px; }
+  .vm-page .pg-label { font-size: 10px; color: var(--muted); }
+  .vm-page.in-ram .pg-label { color: var(--accent2); }
+
+  .section-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; margin-bottom: 10px; border-left: 2px solid var(--accent); padding-left: 10px; }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+  .pulsing { animation: pulse 0.6s 2; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="logo">MEM<span>SIM</span></div>
+    <div class="subtitle">Operating Systems · Memory Management Simulator</div>
+  </div>
+</header>
+
+<div class="tabs">
+  <button class="tab-btn active" onclick="switchTab('paging')">Paging</button>
+  <button class="tab-btn" onclick="switchTab('segmentation')">Segmentation</button>
+  <button class="tab-btn" onclick="switchTab('virtual')">Virtual Memory</button>
+  <button class="tab-btn" onclick="switchTab('compare')">Compare</button>
+</div>
+
+<!-- ══════════ PAGING TAB ══════════ -->
+<div id="tab-paging" class="tab-panel active">
+  <div class="input-grid">
+    <div class="field">
+      <label>Reference String (space-separated)</label>
+      <input type="text" id="pg-pages" value="1 2 3 4 1 2 5 1 2 3 4 5">
+    </div>
+    <div class="field">
+      <label>Number of Frames</label>
+      <input type="number" id="pg-frames" value="3" min="1" max="10">
+    </div>
+    <div class="field">
+      <label>Algorithm</label>
+      <select id="pg-algo">
+        <option value="fifo">FIFO — First In First Out</option>
+        <option value="lru">LRU — Least Recently Used</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn primary" onclick="pagingRun()">▶ Run</button>
+    <button class="btn" id="pg-step-btn" onclick="pagingStep()" disabled>⏭ Step</button>
+    <button class="btn" id="pg-auto-btn" onclick="pagingAuto()" disabled>⏩ Auto</button>
+    <button class="btn danger" onclick="pagingReset()">↺ Reset</button>
+    <div class="speed-ctrl">
+      Speed: <input type="range" id="pg-speed" min="100" max="1500" value="600" step="100">
+    </div>
+  </div>
+
+  <div class="metrics" id="pg-metrics">
+    <div class="metric"><div class="mlabel">Total Refs</div><div class="mval blue" id="pm-total">—</div></div>
+    <div class="metric"><div class="mlabel">Page Faults</div><div class="mval red" id="pm-faults">—</div></div>
+    <div class="metric"><div class="mlabel">Page Hits</div><div class="mval green" id="pm-hits">—</div></div>
+    <div class="metric"><div class="mlabel">Hit Rate</div><div class="mval amber" id="pm-rate">—</div></div>
+    <div class="metric"><div class="mlabel">Fault Rate</div><div class="mval red" id="pm-frate">—</div></div>
+  </div>
+
+  <div class="section-title">Reference String</div>
+  <div class="ref-track" id="pg-ref-track"></div>
+
+  <div class="step-controls">
+    <span style="font-size:12px;color:var(--muted)">Current:</span>
+    <span id="pg-current-page" style="font-size:14px;color:var(--accent);font-weight:700">—</span>
+    <span id="pg-current-status" style="font-size:12px;font-weight:700">—</span>
+    <span class="step-info" id="pg-step-info">Step 0 / 0</span>
+  </div>
+
+  <div class="frames-section">
+    <div class="frames-label">Physical Frames</div>
+    <div class="frames-row" id="pg-frames-display"></div>
+  </div>
+
+  <div class="section-title">Simulation Log</div>
+  <div class="log-section" id="pg-log"></div>
+</div>
+
+<!-- ══════════ SEGMENTATION TAB ══════════ -->
+<div id="tab-segmentation" class="tab-panel">
+  <div class="input-grid">
+    <div class="field">
+      <label>Segment Name</label>
+      <input type="text" id="sg-name" value="Code" placeholder="e.g. Code, Stack, Heap">
+    </div>
+    <div class="field">
+      <label>Base Address</label>
+      <input type="number" id="sg-base" value="1000">
+    </div>
+    <div class="field">
+      <label>Limit (Size)</label>
+      <input type="number" id="sg-limit" value="500">
+    </div>
+    <div class="field">
+      <label>Offset</label>
+      <input type="number" id="sg-offset" value="200">
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn primary" onclick="segCalc()">▶ Translate Address</button>
+    <button class="btn" onclick="segAddRow()">+ Add Segment</button>
+    <button class="btn danger" onclick="segClear()">↺ Clear</button>
+  </div>
+
+  <div class="seg-bar-wrap">
+    <div class="section-title">Segment Visualization</div>
+    <div class="seg-bar" id="seg-bar">
+      <div class="seg-fill" id="seg-fill"></div>
+      <div class="seg-pointer" id="seg-pointer" style="display:none"></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:6px;">
+      <span id="seg-base-label">Base: —</span>
+      <span id="seg-end-label">End: —</span>
+    </div>
+    <div class="seg-result" id="seg-result"></div>
+  </div>
+
+  <div class="section-title">Segment Table</div>
+  <table class="seg-table" id="seg-table">
+    <thead><tr><th>#</th><th>Name</th><th>Base</th><th>Limit</th><th>Physical End</th></tr></thead>
+    <tbody id="seg-tbody"></tbody>
+  </table>
+</div>
+
+<!-- ══════════ VIRTUAL MEMORY TAB ══════════ -->
+<div id="tab-virtual" class="tab-panel">
+  <div class="input-grid">
+    <div class="field">
+      <label>Reference String</label>
+      <input type="text" id="vm-pages" value="0 1 2 3 0 1 4 0 1 2 3 4">
+    </div>
+    <div class="field">
+      <label>RAM Frames (Physical)</label>
+      <input type="number" id="vm-frames" value="3" min="1" max="8">
+    </div>
+    <div class="field">
+      <label>Algorithm</label>
+      <select id="vm-algo">
+        <option value="fifo">FIFO</option>
+        <option value="lru">LRU</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn primary" onclick="vmRun()">▶ Simulate</button>
+    <button class="btn" id="vm-step-btn" onclick="vmStep()" disabled>⏭ Step</button>
+    <button class="btn" id="vm-auto-btn" onclick="vmAuto()" disabled>⏩ Auto</button>
+    <button class="btn danger" onclick="vmReset()">↺ Reset</button>
+    <div class="speed-ctrl">Speed: <input type="range" id="vm-speed" min="100" max="1500" value="700" step="100"></div>
+  </div>
+
+  <div class="metrics">
+    <div class="metric"><div class="mlabel">Page Faults</div><div class="mval red" id="vm-faults">—</div></div>
+    <div class="metric"><div class="mlabel">Swaps</div><div class="mval amber" id="vm-swaps">—</div></div>
+    <div class="metric"><div class="mlabel">Hit Rate</div><div class="mval green" id="vm-hitrate">—</div></div>
+  </div>
+
+  <div class="vm-diagram">
+    <div class="vm-box">
+      <h4>RAM (Physical Frames)</h4>
+      <div id="vm-ram-display"></div>
+    </div>
+    <div class="vm-arrow">⇄</div>
+    <div class="vm-box">
+      <h4>Disk (Swapped Out)</h4>
+      <div id="vm-disk-display"></div>
+    </div>
+  </div>
+
+  <div class="section-title">Reference String</div>
+  <div class="ref-track" id="vm-ref-track"></div>
+
+  <div class="section-title">Simulation Log</div>
+  <div class="log-section" id="vm-log"></div>
+</div>
+
+<!-- ══════════ COMPARE TAB ══════════ -->
+<div id="tab-compare" class="tab-panel">
+  <div class="input-grid">
+    <div class="field">
+      <label>Reference String</label>
+      <input type="text" id="cmp-pages" value="1 2 3 4 1 2 5 1 2 3 4 5">
+    </div>
+    <div class="field">
+      <label>Max Frames (test 1 to N)</label>
+      <input type="number" id="cmp-max" value="6" min="2" max="10">
+    </div>
+  </div>
+  <div class="btn-row">
+    <button class="btn primary" onclick="compareRun()">▶ Compare Algorithms</button>
+  </div>
+
+  <div id="cmp-summary" class="metrics" style="display:none">
+    <div class="metric"><div class="mlabel">FIFO Faults (3 frames)</div><div class="mval red" id="cmp-fifo3">—</div></div>
+    <div class="metric"><div class="mlabel">LRU Faults (3 frames)</div><div class="mval green" id="cmp-lru3">—</div></div>
+    <div class="metric"><div class="mlabel">Winner</div><div class="mval blue" id="cmp-winner">—</div></div>
+  </div>
+
+  <div id="cmp-chart-wrap" style="display:none">
+    <div class="section-title" style="margin-bottom:1rem">Page Faults vs Frame Count</div>
+    <div id="cmp-bars"></div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════════
+//  UTILITY
+// ══════════════════════════════════════════════
+function switchTab(name) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-'+name).classList.add('active');
+  event.target.classList.add('active');
+}
+
+function getPages(id) {
+  return document.getElementById(id).value.trim().split(/\s+/).map(Number).filter(n => !isNaN(n));
+}
+
+// ══════════════════════════════════════════════
+//  FIFO ALGORITHM
+// ══════════════════════════════════════════════
+function runFIFO(pages, cap) {
+  let frame = [], idx = 0, faults = 0;
+  let steps = pages.map(p => {
+    let hit = frame.includes(p);
+    if (!hit) {
+      if (frame.length < cap) frame = [...frame, p];
+      else { frame = [...frame]; frame[idx] = p; idx = (idx + 1) % cap; }
+      faults++;
+    }
+    return { page: p, frame: [...frame], hit, faults };
+  });
+  return steps;
+}
+
+// ══════════════════════════════════════════════
+//  LRU ALGORITHM
+// ══════════════════════════════════════════════
+function runLRU(pages, cap) {
+  let frame = [], faults = 0;
+  let steps = pages.map((p, i) => {
+    let hit = frame.includes(p);
+    if (!hit) {
+      faults++;
+      if (frame.length < cap) frame = [...frame, p];
+      else {
+        // find least recently used
+        let lruPage = frame.reduce((lru, pg) => {
+          let lastUsed = -1;
+          for (let j = i - 1; j >= 0; j--) { if (pages[j] === pg) { lastUsed = j; break; } }
+          let lruLast = -1;
+          for (let j = i - 1; j >= 0; j--) { if (pages[j] === lru) { lruLast = j; break; } }
+          return lastUsed < lruLast ? pg : lru;
+        });
+        frame = frame.filter(f => f !== lruPage);
+        frame.push(p);
+      }
+    }
+    return { page: p, frame: [...frame], hit, faults };
+  });
+  return steps;
+}
+
+// ══════════════════════════════════════════════
+//  PAGING TAB STATE
+// ══════════════════════════════════════════════
+let pgSteps = [], pgCur = -1, pgAutoTimer = null, pgRunning = false;
+
+function pagingRun() {
+  pagingReset();
+  const pages = getPages('pg-pages');
+  const cap = parseInt(document.getElementById('pg-frames').value);
+  const algo = document.getElementById('pg-algo').value;
+  if (!pages.length || cap < 1) return;
+
+  pgSteps = algo === 'fifo' ? runFIFO(pages, cap) : runLRU(pages, cap);
+  pgCur = -1;
+
+  // Build ref track
+  const track = document.getElementById('pg-ref-track');
+  track.innerHTML = pages.map((p, i) => `<div class="ref-cell" id="pgrc-${i}">${p}</div>`).join('');
+
+  // Init frame display
+  renderPgFrames(new Array(cap).fill(null), -1, false);
+
+  document.getElementById('pg-step-btn').disabled = false;
+  document.getElementById('pg-auto-btn').disabled = false;
+  document.getElementById('pm-total').textContent = pages.length;
+  pgRunning = true;
+}
+
+function renderPgFrames(frameState, activeIdx, isHit) {
+  const cap = parseInt(document.getElementById('pg-frames').value);
+  const d = document.getElementById('pg-frames-display');
+  d.innerHTML = '';
+  for (let i = 0; i < cap; i++) {
+    const val = i < frameState.length ? frameState[i] : null;
+    const cls = val === null ? 'empty' : (activeIdx === i ? (isHit ? 'hit' : 'fault') : '');
+    d.innerHTML += `<div class="frame-slot ${cls}">
+      <div class="fnum">F${i}</div>
+      <div class="fval">${val !== null ? val : '·'}</div>
+    </div>`;
+  }
+}
+
+function pagingStep() {
+  if (!pgRunning || pgCur >= pgSteps.length - 1) return;
+  pgCur++;
+  const s = pgSteps[pgCur];
+  const pages = getPages('pg-pages');
+
+  // highlight ref track
+  document.querySelectorAll('.ref-cell').forEach((el, i) => {
+    el.classList.remove('current');
+    if (i < pgCur) el.classList.add(pgSteps[i].hit ? 'was-hit' : 'was-fault');
+  });
+  document.getElementById(`pgrc-${pgCur}`)?.classList.add('current');
+
+  // status badge
+  const statusEl = document.getElementById('pg-current-status');
+  statusEl.textContent = s.hit ? '● HIT' : '● FAULT';
+  statusEl.style.color = s.hit ? 'var(--accent2)' : 'var(--danger)';
+  document.getElementById('pg-current-page').textContent = `Page ${s.page}`;
+  document.getElementById('pg-step-info').textContent = `Step ${pgCur + 1} / ${pgSteps.length}`;
+
+  // Find which frame changed
+  const prev = pgCur > 0 ? pgSteps[pgCur - 1].frame : [];
+  let changedIdx = -1;
+  s.frame.forEach((v, i) => { if (v !== prev[i]) changedIdx = i; });
+  renderPgFrames(s.frame, s.hit ? -1 : changedIdx, s.hit);
+
+  // Metrics
+  const total = pgCur + 1;
+  const hits = pgSteps.slice(0, total).filter(x => x.hit).length;
+  document.getElementById('pm-faults').textContent = s.faults;
+  document.getElementById('pm-hits').textContent = hits;
+  document.getElementById('pm-rate').textContent = Math.round(hits / total * 100) + '%';
+  document.getElementById('pm-frate').textContent = Math.round(s.faults / total * 100) + '%';
+
+  // Log
+  const log = document.getElementById('pg-log');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="step">[${String(pgCur+1).padStart(2,'0')}]</span><span class="page-ref">→ ${s.page}</span><span class="${s.hit ? 'status-hit' : 'status-fault'}">${s.hit ? 'HIT ' : 'FAULT'}</span><span class="frames-state">frames: [${s.frame.join(', ')}]</span>`;
+  log.appendChild(entry);
+  log.scrollTop = log.scrollHeight;
+
+  if (pgCur >= pgSteps.length - 1) {
+    document.getElementById('pg-step-btn').disabled = true;
+    document.getElementById('pg-auto-btn').disabled = true;
+    clearInterval(pgAutoTimer);
+  }
+}
+
+function pagingAuto() {
+  if (pgAutoTimer) { clearInterval(pgAutoTimer); pgAutoTimer = null; document.getElementById('pg-auto-btn').textContent = '⏩ Auto'; return; }
+  document.getElementById('pg-auto-btn').textContent = '⏸ Pause';
+  const speed = parseInt(document.getElementById('pg-speed').value);
+  pgAutoTimer = setInterval(() => {
+    if (pgCur >= pgSteps.length - 1) { clearInterval(pgAutoTimer); pgAutoTimer = null; document.getElementById('pg-auto-btn').textContent = '⏩ Auto'; return; }
+    pagingStep();
+  }, 1600 - speed);
+}
+
+function pagingReset() {
+  clearInterval(pgAutoTimer); pgAutoTimer = null;
+  pgSteps = []; pgCur = -1; pgRunning = false;
+  document.getElementById('pg-ref-track').innerHTML = '';
+  document.getElementById('pg-frames-display').innerHTML = '';
+  document.getElementById('pg-log').innerHTML = '';
+  document.getElementById('pg-current-page').textContent = '—';
+  document.getElementById('pg-current-status').textContent = '—';
+  document.getElementById('pg-step-info').textContent = 'Step 0 / 0';
+  ['pm-total','pm-faults','pm-hits','pm-rate','pm-frate'].forEach(id => document.getElementById(id).textContent = '—');
+  document.getElementById('pg-step-btn').disabled = true;
+  document.getElementById('pg-auto-btn').disabled = true;
+  document.getElementById('pg-auto-btn').textContent = '⏩ Auto';
+}
+
+// ══════════════════════════════════════════════
+//  SEGMENTATION TAB
+// ══════════════════════════════════════════════
+let segRows = [];
+
+function segCalc() {
+  const name = document.getElementById('sg-name').value || 'Segment';
+  const base = parseInt(document.getElementById('sg-base').value);
+  const limit = parseInt(document.getElementById('sg-limit').value);
+  const offset = parseInt(document.getElementById('sg-offset').value);
+
+  if (isNaN(base) || isNaN(limit) || isNaN(offset)) return;
+
+  const fill = document.getElementById('seg-fill');
+  const bar = document.getElementById('seg-bar');
+  const pointer = document.getElementById('seg-pointer');
+  const result = document.getElementById('seg-result');
+
+  document.getElementById('seg-base-label').textContent = `Base: ${base}`;
+  document.getElementById('seg-end-label').textContent = `End: ${base + limit}`;
+
+  const pct = Math.min((offset / limit) * 100, 100);
+  fill.style.width = '100%';
+
+  if (offset < limit) {
+    pointer.style.display = 'block';
+    pointer.style.left = pct + '%';
+    const physAddr = base + offset;
+    result.innerHTML = `<span style="color:var(--accent2);font-weight:700">✓ Valid Address</span>  |  Physical = Base(${base}) + Offset(${offset}) = <span style="color:var(--accent);font-weight:700">${physAddr}</span>`;
+    fill.style.background = 'linear-gradient(90deg, var(--accent2), var(--accent))';
+  } else {
+    pointer.style.display = 'none';
+    result.innerHTML = `<span style="color:var(--danger);font-weight:700">✗ Segmentation Fault</span>  |  Offset(${offset}) ≥ Limit(${limit})`;
+    fill.style.background = 'var(--danger)';
+    fill.style.width = '100%';
+  }
+}
+
+function segAddRow() {
+  const name = document.getElementById('sg-name').value || 'Seg';
+  const base = parseInt(document.getElementById('sg-base').value);
+  const limit = parseInt(document.getElementById('sg-limit').value);
+  if (isNaN(base) || isNaN(limit)) return;
+  segRows.push({ name, base, limit });
+  renderSegTable();
+}
+
+function renderSegTable() {
+  const tbody = document.getElementById('seg-tbody');
+  tbody.innerHTML = segRows.map((r, i) => `
+    <tr>
+      <td style="color:var(--muted)">${i}</td>
+      <td style="color:var(--accent)">${r.name}</td>
+      <td>${r.base}</td>
+      <td>${r.limit}</td>
+      <td style="color:var(--accent2)">${r.base + r.limit}</td>
+    </tr>`).join('');
+}
+
+function segClear() {
+  segRows = [];
+  renderSegTable();
+  document.getElementById('seg-fill').style.width = '0';
+  document.getElementById('seg-pointer').style.display = 'none';
+  document.getElementById('seg-result').innerHTML = '';
+}
+
+// ══════════════════════════════════════════════
+//  VIRTUAL MEMORY TAB
+// ══════════════════════════════════════════════
+let vmSteps = [], vmCur = -1, vmAutoTimer = null;
+
+function vmRun() {
+  vmReset();
+  const pages = getPages('vm-pages');
+  const cap = parseInt(document.getElementById('vm-frames').value);
+  const algo = document.getElementById('vm-algo').value;
+  if (!pages.length || cap < 1) return;
+
+  // Build full page set for "disk"
+  const uniquePages = [...new Set(pages)];
+  vmSteps = algo === 'fifo' ? runFIFO(pages, cap) : runLRU(pages, cap);
+  vmCur = -1;
+
+  const track = document.getElementById('vm-ref-track');
+  track.innerHTML = pages.map((p, i) => `<div class="ref-cell" id="vmrc-${i}">${p}</div>`).join('');
+
+  renderVmState([], uniquePages);
+  document.getElementById('vm-step-btn').disabled = false;
+  document.getElementById('vm-auto-btn').disabled = false;
+}
+
+function renderVmState(ram, allPages) {
+  const ramEl = document.getElementById('vm-ram-display');
+  const diskEl = document.getElementById('vm-disk-display');
+  ramEl.innerHTML = ram.length ? ram.map(p => `<div class="vm-page in-ram"><span class="pg-num">${p}</span><span class="pg-label">in RAM</span></div>`).join('')
+    : '<div style="color:var(--muted);font-size:12px">Empty</div>';
+  const swapped = allPages.filter(p => !ram.includes(p));
+  diskEl.innerHTML = swapped.length ? swapped.map(p => `<div class="vm-page swapped"><span class="pg-num">${p}</span><span class="pg-label">swapped</span></div>`).join('')
+    : '<div style="color:var(--muted);font-size:12px">Nothing swapped</div>';
+}
+
+function vmStep() {
+  if (vmCur >= vmSteps.length - 1) return;
+  vmCur++;
+  const s = vmSteps[vmCur];
+  const pages = getPages('vm-pages');
+  const allPages = [...new Set(pages)];
+
+  document.querySelectorAll('#vm-ref-track .ref-cell').forEach((el, i) => {
+    el.classList.remove('current');
+    if (i < vmCur) el.classList.add(vmSteps[i].hit ? 'was-hit' : 'was-fault');
+  });
+  document.getElementById(`vmrc-${vmCur}`)?.classList.add('current');
+
+  renderVmState(s.frame, allPages);
+
+  const faults = s.faults;
+  const total = vmCur + 1;
+  const hits = vmSteps.slice(0, total).filter(x => x.hit).length;
+  const swaps = vmSteps.slice(0, total).filter(x => !x.hit && vmSteps[vmCur > 0 ? vmCur - 1 : 0]?.frame.length >= parseInt(document.getElementById('vm-frames').value)).length;
+  document.getElementById('vm-faults').textContent = faults;
+  document.getElementById('vm-swaps').textContent = faults > 0 ? faults - Math.min(faults, parseInt(document.getElementById('vm-frames').value)) : 0;
+  document.getElementById('vm-hitrate').textContent = Math.round(hits / total * 100) + '%';
+
+  const log = document.getElementById('vm-log');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="step">[${String(vmCur+1).padStart(2,'0')}]</span><span class="page-ref">→ ${s.page}</span><span class="${s.hit ? 'status-hit' : 'status-fault'}">${s.hit ? 'HIT   ' : 'FAULT '}</span><span class="frames-state">RAM: [${s.frame.join(', ')}]</span>`;
+  log.appendChild(entry);
+  log.scrollTop = log.scrollHeight;
+
+  if (vmCur >= vmSteps.length - 1) {
+    document.getElementById('vm-step-btn').disabled = true;
+    document.getElementById('vm-auto-btn').disabled = true;
+    clearInterval(vmAutoTimer);
+  }
+}
+
+function vmAuto() {
+  if (vmAutoTimer) { clearInterval(vmAutoTimer); vmAutoTimer = null; document.getElementById('vm-auto-btn').textContent = '⏩ Auto'; return; }
+  document.getElementById('vm-auto-btn').textContent = '⏸ Pause';
+  const speed = parseInt(document.getElementById('vm-speed').value);
+  vmAutoTimer = setInterval(() => {
+    if (vmCur >= vmSteps.length - 1) { clearInterval(vmAutoTimer); vmAutoTimer = null; document.getElementById('vm-auto-btn').textContent = '⏩ Auto'; return; }
+    vmStep();
+  }, 1600 - speed);
+}
+
+function vmReset() {
+  clearInterval(vmAutoTimer); vmAutoTimer = null;
+  vmSteps = []; vmCur = -1;
+  document.getElementById('vm-ref-track').innerHTML = '';
+  document.getElementById('vm-log').innerHTML = '';
+  document.getElementById('vm-ram-display').innerHTML = '';
+  document.getElementById('vm-disk-display').innerHTML = '';
+  ['vm-faults','vm-swaps','vm-hitrate'].forEach(id => document.getElementById(id).textContent = '—');
+  document.getElementById('vm-step-btn').disabled = true;
+  document.getElementById('vm-auto-btn').disabled = true;
+  document.getElementById('vm-auto-btn').textContent = '⏩ Auto';
+}
+
+// ══════════════════════════════════════════════
+//  COMPARE TAB
+// ══════════════════════════════════════════════
+function compareRun() {
+  const pages = getPages('cmp-pages');
+  const maxF = parseInt(document.getElementById('cmp-max').value);
+
+  const results = [];
+  for (let f = 1; f <= maxF; f++) {
+    const fifoSteps = runFIFO(pages, f);
+    const lruSteps = runLRU(pages, f);
+    results.push({ frames: f, fifo: fifoSteps[fifoSteps.length - 1]?.faults || 0, lru: lruSteps[lruSteps.length - 1]?.faults || 0 });
+  }
+
+  document.getElementById('cmp-summary').style.display = 'grid';
+  document.getElementById('cmp-chart-wrap').style.display = 'block';
+
+  const r3 = results.find(r => r.frames === 3) || results[results.length - 1];
+  document.getElementById('cmp-fifo3').textContent = r3.fifo;
+  document.getElementById('cmp-lru3').textContent = r3.lru;
+  document.getElementById('cmp-winner').textContent = r3.lru <= r3.fifo ? 'LRU' : 'FIFO';
+
+  const maxFaults = Math.max(...results.map(r => Math.max(r.fifo, r.lru)));
+  const barsEl = document.getElementById('cmp-bars');
+  barsEl.innerHTML = results.map(r => `
+    <div class="bar-row" style="margin-bottom:10px">
+      <div class="bar-label">${r.frames} frame${r.frames > 1 ? 's' : ''}</div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <div class="bar-track" style="flex:1">
+            <div class="bar-fill fifo" style="width:${Math.round(r.fifo/maxFaults*100)}%">${r.fifo}</div>
+          </div>
+          <span style="font-size:10px;color:var(--accent);width:32px">FIFO</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <div class="bar-track" style="flex:1">
+            <div class="bar-fill lru" style="width:${Math.round(r.lru/maxFaults*100)}%">${r.lru}</div>
+          </div>
+          <span style="font-size:10px;color:var(--accent2);width:32px">LRU</span>
+        </div>
+      </div>
+    </div>`).join('');
+}
+</script>
+</body>
+</html>
